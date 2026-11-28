@@ -95,7 +95,7 @@
     "general2": "1345951301720342528",
     "customRolesAnchor": "1403242072848203817",
     "customRolesLimit": "1403242383793066004",
-    "customRolesTracker": "1403939855364391024",
+    "customRolesTracker": "1576308962154782850",
     "newMemberVc": "1517737763724726473"
   },
 
@@ -158,6 +158,7 @@
     "serverRoleLimit": 250,
     "reservedSlots": 2,
     "anchorRole": "customRolesAnchor",
+    "limitRole": "customRolesLimit",
     "trackerRole": "customRolesTracker",
     "inactive": {
       "enabled": true,

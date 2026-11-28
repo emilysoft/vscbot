@@ -22,6 +22,15 @@ export const categoryIds = (keys: readonly CategoryKey[]): string[] =>
 export const roleIds = (keys: readonly RoleKey[]): string[] => keys.map(roleId);
 export const userIds = (keys: readonly UserKey[]): string[] => keys.map(userId);
 
+// Roles estructurales del sistema de roles personalizados: nunca deben
+// eliminarse aunque quede una fila vieja en `customRoles` apuntando a ellos.
+export const isProtectedRole = (id: string): boolean =>
+  roleIds([
+    config.customRoles.trackerRole,
+    config.customRoles.anchorRole,
+    config.customRoles.limitRole,
+  ] as RoleKey[]).includes(id);
+
 export const ownerIds = raw.owners.map((key) => raw.users[key as UserKey]);
 export const isOwner = (id: string): boolean => ownerIds.includes(id);
 

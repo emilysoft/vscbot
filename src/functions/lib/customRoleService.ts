@@ -10,7 +10,11 @@ import { Jimp } from "jimp";
 import fs from "node:fs/promises";
 import path from "node:path";
 import Client from "../../interfaces/ICustomClient.js";
-import config, { roleId, type RoleKey } from "../../config/index.js";
+import config, {
+  isProtectedRole,
+  roleId,
+  type RoleKey,
+} from "../../config/index.js";
 
 export const ROLE_ICONS_UNAVAILABLE_MESSAGE =
   "El servidor necesita Nivel 2 de boosts para usar iconos de rol.";
@@ -309,7 +313,9 @@ export async function createCustomRoleForMember(
 
         await database.roles.custom.create(role, member.user, member.guild);
       } catch (error) {
-        await role.delete("Error creating custom role").catch(() => null);
+        if (!isProtectedRole(role.id)) {
+          await role.delete("Error creating custom role").catch(() => null);
+        }
 
         if (trackerAdded && trackerId) {
           await member.roles

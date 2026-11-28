@@ -8,6 +8,7 @@ import {
 import Client from "../../interfaces/ICustomClient.js";
 import config, {
   channelId,
+  isProtectedRole,
   roleId,
   type ChannelKey,
   type RoleKey,
@@ -44,6 +45,11 @@ async function cleanup(client: Client): Promise<void> {
   if (!customRoles?.length) return;
 
   for (const entry of customRoles) {
+    // El tracker (y los roles de referencia) son estructurales. Si quedó una
+    // fila vieja en customRoles apuntando a uno, el limpiador no debe borrarlo:
+    // eso es exactamente lo que eliminó el tracker anterior.
+    if (isProtectedRole(entry.role_id_str)) continue;
+
     try {
       const guild =
         client.guilds.cache.get(entry.server_id_str) ??
