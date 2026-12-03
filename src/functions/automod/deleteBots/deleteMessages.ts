@@ -33,16 +33,24 @@ const deleteMsgs = {
     deleteBulkMessage(message, delay);
   },
   general: {
-    // Borra comandos ".dl" | ">dl" | "fm"
+    // Borra comandos "fm"
     commands: function (message: Message) {
       const { content, author } = message;
       if (author.bot) return;
-      const isCommand = Object.values(REGEX).some((regex) =>
-        regex.test(content),
+      const isCommand = Object.entries(REGEX).some(
+        ([name, regex]) => name !== "DL_COMMAND" && regex.test(content),
       );
 
       if (!isCommand) return;
       message.delete().catch(() => null);
+    },
+
+    // Quita el embed de los comandos ".dl" | ">dl" sin borrar el mensaje
+    downloadCommand: function (message: Message) {
+      const { content, author } = message;
+      if (author.bot) return;
+      if (!REGEX.DL_COMMAND.test(content)) return;
+      message.suppressEmbeds(true).catch(() => null);
     },
 
     // borra bots de general con delay
