@@ -46,12 +46,13 @@ const EMBED_SUPPRESSION_DELAYS = [1500, 5000, 10000, 20000, 35000];
 const MAX_RETRIES = 3;
 const RETRY_DELAY = 1000;
 
-const FACEBOOK_DOMAIN = "facebed.com";
+const FACEBOOK_HANDLER_DOMAIN = "facebed.com";
 const FACEBOOK_LINK_ATTEMPTS = 2;
 const FACEBOOK_EMBED_WAIT = 12000;
 const FACEBOOK_FALLBACK_WAIT = 15000;
 const FACEBOOK_EMBED_POLL = 2000;
 const MAX_FACEBOOK_LINKS = 3;
+const MAX_EMBED_URL_LENGTH = 2048;
 const TEMPORARY_WARNING_DELAY = 3000;
 const LOGIN_WALL_TITLE = "log in or sign up to view";
 
@@ -64,7 +65,7 @@ function sleep(ms: number): Promise<void> {
 function getLabel(url: string): string {
   if (url.includes("fixupx.com")) return "See on X";
   if (url.includes("oginstagram.com")) return "See on Instagram";
-  if (url.includes(FACEBOOK_DOMAIN)) return "See on Facebook";
+  if (url.includes(FACEBOOK_HANDLER_DOMAIN)) return "See on Facebook";
   if (url.includes("kktiktok.com")) return "See on TikTok";
   return ".";
 }
@@ -161,7 +162,7 @@ async function processFacebookUrl(
         }
       }
 
-      if (video.videoUrl) {
+      if (video.videoUrl && video.videoUrl.length <= MAX_EMBED_URL_LENGTH) {
         const sent = await sendReplacing(
           previous,
           message,
@@ -429,10 +430,10 @@ async function processMessage(message: Message): Promise<void> {
   }
 
   const facebookUrls = processedUrls
-    .filter((url) => url.includes(FACEBOOK_DOMAIN))
+    .filter((url) => url.includes(FACEBOOK_HANDLER_DOMAIN))
     .slice(0, MAX_FACEBOOK_LINKS);
   const otherUrls = processedUrls.filter(
-    (url) => !url.includes(FACEBOOK_DOMAIN),
+    (url) => !url.includes(FACEBOOK_HANDLER_DOMAIN),
   );
 
   // Se suprimen los embeds del mensaje original de inmediato: el unfurl de

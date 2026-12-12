@@ -1,3 +1,5 @@
+import { load, type CheerioAPI } from "cheerio";
+
 /*
  * Preflight de facebed.
  *
@@ -47,68 +49,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function decodeEntities(value: string): string {
-  const named: Record<string, string> = {
-    amp: "&",
-    quot: '"',
-    apos: "'",
-    lt: "<",
-    gt: ">",
-  };
-  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity: string) => {
-    if (entity.startsWith("#")) {
-      const code =
-        entity[1]?.toLowerCase() === "x"
-          ? parseInt(entity.slice(2), 16)
-          : parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-    }
-    return named[entity.toLowerCase()] ?? match;
-  });
+function readMeta($: CheerioAPI, key: string): string | null {
+  const value = $(`meta[property="${key}"], meta[name="${key}"]`)
+    .first()
+    .attr("content");
+  return value?.trim() || null;
 }
 
-function getAttribute(tag: string, attribute: string): string | null {
-  const match = tag.match(
-    new RegExp(`${attribute}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"),
-  );
-  if (!match) return null;
-  return decodeEntities(match[2] ?? match[3] ?? "");
-}
+function parseVideoUrl(html: string): string | null {
+  const $ = load(html);
+  const title = readMeta($, "og:title") ?? "";
+  if (title.toLowerCase().includes(LOGIN_WALL_TITLE)) return null;
 
-function extractMetaTags(html: string): Map<string, string> {
-  const tags = new Map<string, string>();
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
-    const key = getAttribute(tag, "property") ?? getAttribute(tag, "name");
-    const content = getAttribute(tag, "content");
-    if (!key || content === null) continue;
-    const normalized = key.trim().toLowerCase();
-    if (!tags.has(normalized)) tags.set(normalized, content.trim());
-  }
-  return tags;
-}
-
-function getVideoType(tags: Map<string, string>): string | null {
-  for (const key of VIDEO_TYPE_KEYS) {
-    const value = tags.get(key);
-    if (value) return value.toLowerCase();
-  }
-  return null;
-}
-
-function getVideoUrl(tags: Map<string, string>): string | null {
-  const type = getVideoType(tags);
+  const type = VIDEO_TYPE_KEYS.map((key) =>
+    readMeta($, key)?.toLowerCase(),
+  ).find(Boolean);
   if (type && !SUPPORTED_VIDEO_TYPES.includes(type)) return null;
+
   for (const key of VIDEO_META_KEYS) {
-    const value = tags.get(key);
+    const value = readMeta($, key);
     if (value && /^https?:\/\//i.test(value)) return value;
   }
   return null;
-}
-
-function isReady(tags: Map<string, string>): boolean {
-  const title = tags.get("og:title")?.toLowerCase() ?? "";
-  if (title.includes(LOGIN_WALL_TITLE)) return false;
-  return getVideoUrl(tags) !== null;
 }
 
 // facebed scrapea desde Vietnam, así que su og:video suele apuntar a un edge
@@ -171,13 +133,9 @@ async function runPreflight(facebedUrl: string): Promise<FacebedVideo> {
   while (Date.now() < deadline) {
     const html = await fetchFacebedHtml(facebedUrl);
     if (html) {
-      const tags = extractMetaTags(html);
-      if (isReady(tags)) {
-        const rawVideoUrl = getVideoUrl(tags);
-        return {
-          ready: true,
-          videoUrl: rawVideoUrl ? await pickVideoUrl(rawVideoUrl) : null,
-        };
+      const videoUrl = parseVideoUrl(html);
+      if (videoUrl) {
+        return { ready: true, videoUrl: await pickVideoUrl(videoUrl) };
       }
     }
     if (Date.now() + PREFLIGHT_RETRY_DELAY >= deadline) break;
@@ -189,14 +147,8 @@ async function runPreflight(facebedUrl: string): Promise<FacebedVideo> {
 // Un solo preflight a la vez para no martillear facebed cuando llegan varios
 // enlaces de Facebook a la vez.
 function enqueuePreflight(facebedUrl: string): Promise<FacebedVideo> {
-  const run = preflightQueue.then(
-    () => runPreflight(facebedUrl),
-    () => runPreflight(facebedUrl),
-  );
-  preflightQueue = run.then(
-    () => undefined,
-    () => undefined,
-  );
+  const run = preflightQueue.then(() => runPreflight(facebedUrl));
+  preflightQueue = run.catch(() => undefined);
   return run;
 }
 
@@ -217,6 +169,11 @@ function pruneCache(): void {
   for (const [key, entry] of preflightCache) {
     const ttl = entry.video.ready ? POSITIVE_CACHE_TTL : NEGATIVE_CACHE_TTL;
     if (now - entry.timestamp >= ttl) preflightCache.delete(key);
+  }
+  while (preflightCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = preflightCache.keys().next().value;
+    if (oldest === undefined) return;
+    preflightCache.delete(oldest);
   }
 }
 
