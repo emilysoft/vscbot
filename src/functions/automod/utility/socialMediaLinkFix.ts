@@ -1,6 +1,7 @@
 import { Message, TextChannel } from "discord.js";
 import Client from "../../../interfaces/ICustomClient.js";
 import Iautomod from "../../../interfaces/Iautomod.js";
+import { getFacebedVideo } from "../../lib/facebed.js";
 
 const SOCIAL_MEDIA_PATTERNS = [
   {
@@ -41,10 +42,138 @@ const REPLACEMENT_DOMAINS = [
 ];
 
 const EMBED_SUPPRESSION_DELAY = 1500;
+const EMBED_SUPPRESSION_DELAYS = [1500, 5000, 10000, 20000, 35000];
 const MAX_RETRIES = 3;
 const RETRY_DELAY = 1000;
 
+const FACEBOOK_DOMAIN = "facebed.com";
+const FACEBOOK_LINK_ATTEMPTS = 2;
+const FACEBOOK_EMBED_WAIT = 12000;
+const FACEBOOK_FALLBACK_WAIT = 15000;
+const FACEBOOK_EMBED_POLL = 2000;
+const MAX_FACEBOOK_LINKS = 3;
+const TEMPORARY_WARNING_DELAY = 3000;
+const LOGIN_WALL_TITLE = "log in or sign up to view";
+
 const messagesNeedingEmbedSuppression = new Set<string>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getLabel(url: string): string {
+  if (url.includes("fixupx.com")) return "See on X";
+  if (url.includes("oginstagram.com")) return "See on Instagram";
+  if (url.includes(FACEBOOK_DOMAIN)) return "See on Facebook";
+  if (url.includes("kktiktok.com")) return "See on TikTok";
+  return ".";
+}
+
+function withCacheBust(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("v", Date.now().toString());
+    return parsed.toString();
+  } catch {
+    return `${url}${url.includes("?") ? "&" : "?"}v=${Date.now()}`;
+  }
+}
+
+function hasVideoEmbed(message: Message): boolean {
+  return message.embeds.some((embed) => {
+    const title = embed.title?.toLowerCase() ?? "";
+    if (title.includes(LOGIN_WALL_TITLE)) return false;
+    // Solo vale si Discord pudo medir el archivo: cuando no puede, quita el
+    // video y deja un preview de enlace normal aunque el tipo siga siendo video.
+    return Boolean(embed.video?.url);
+  });
+}
+
+async function safeDelete(message: Message | null): Promise<void> {
+  if (!message) return;
+  await message.delete().catch(() => undefined);
+}
+
+async function sendTemporaryWarning(
+  message: Message,
+  content: string,
+): Promise<void> {
+  const warning = await message
+    .reply({ content, allowedMentions: { repliedUser: false } })
+    .catch(() => null);
+  if (!warning) return;
+  setTimeout(() => {
+    warning.delete().catch(() => undefined);
+  }, TEMPORARY_WARNING_DELAY);
+}
+
+async function sendReplacing(
+  previous: Message | null,
+  message: Message,
+  content: string,
+): Promise<Message | null> {
+  await safeDelete(previous);
+  return message
+    .reply({ content, allowedMentions: { repliedUser: false } })
+    .catch(() => null);
+}
+
+async function waitForVideoEmbed(
+  message: Message,
+  timeout = FACEBOOK_EMBED_WAIT,
+): Promise<boolean> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    await sleep(FACEBOOK_EMBED_POLL);
+    const fresh = await message.fetch().catch(() => null);
+    if (fresh && hasVideoEmbed(fresh)) return true;
+  }
+  return false;
+}
+
+async function processFacebookUrl(
+  message: Message,
+  facebedUrl: string,
+): Promise<void> {
+  const loading = await message
+    .reply({
+      content: "-# ⏳ Procesando video de Facebook…",
+      allowedMentions: { repliedUser: false },
+    })
+    .catch(() => null);
+  if (!loading) return;
+
+  const video = await getFacebedVideo(facebedUrl);
+  let previous: Message | null = loading;
+
+  if (video.ready) {
+    for (let attempt = 0; attempt < FACEBOOK_LINK_ATTEMPTS; attempt++) {
+      const sent = await sendReplacing(
+        previous,
+        message,
+        `-# [${getLabel(facebedUrl)}](${withCacheBust(facebedUrl)})`,
+      );
+      previous = sent;
+      if (sent && (await waitForVideoEmbed(sent))) return;
+    }
+
+    if (video.videoUrl) {
+      const sent = await sendReplacing(
+        previous,
+        message,
+        `-# [Descargar video](${video.videoUrl})`,
+      );
+      if (sent && (await waitForVideoEmbed(sent, FACEBOOK_FALLBACK_WAIT))) return;
+      previous = sent;
+    }
+  }
+
+  await safeDelete(previous);
+  await sendTemporaryWarning(
+    message,
+    "⚠️ No se pudo obtener el video de Facebook.",
+  );
+}
 
 function extractUrlsOutsideCodeBlocks(content: string): string[] {
   const urls: string[] = [];
@@ -238,6 +367,29 @@ async function suppressEmbedsWithRetry(
   return false;
 }
 
+async function keepEmbedsSuppressed(
+  message: Message,
+  delays: number[],
+): Promise<void> {
+  try {
+    let elapsed = 0;
+    for (const delay of delays) {
+      await sleep(delay - elapsed);
+      elapsed = delay;
+      const fetched = await message.channel.messages
+        .fetch(message.id)
+        .catch(() => null);
+      if (fetched && fetched.embeds.length > 0) {
+        await suppressEmbedsWithRetry(fetched);
+      }
+    }
+  } catch {
+    // Ignore fetch errors
+  } finally {
+    messagesNeedingEmbedSuppression.delete(message.id);
+  }
+}
+
 async function processMessage(message: Message): Promise<void> {
   if (
     !message.guild ||
@@ -266,39 +418,39 @@ async function processMessage(message: Message): Promise<void> {
     return;
   }
 
-  const getLabel = (url: string): string => {
-    if (url.includes("fixupx.com")) return "See on X";
-    if (url.includes("oginstagram.com")) return "See on Instagram";
-    if (url.includes("facebed.com")) return "See on Facebook";
-    if (url.includes("kktiktok.com")) return "See on TikTok";
-    return ".";
-  };
+  const facebookUrls = processedUrls
+    .filter((url) => url.includes(FACEBOOK_DOMAIN))
+    .slice(0, MAX_FACEBOOK_LINKS);
+  const otherUrls = processedUrls.filter(
+    (url) => !url.includes(FACEBOOK_DOMAIN),
+  );
 
-  const replyContent = processedUrls
-    .map((url) => `-# [${getLabel(url)}](${url})`)
-    .join("\n");
-  await message.reply({
-    content: replyContent,
-    allowedMentions: { repliedUser: false },
-  });
-
+  // Se suprimen los embeds del mensaje original de inmediato: el unfurl de
+  // Facebook puede tardar más que todo el proceso del enlace de facebed.
   messagesNeedingEmbedSuppression.add(message.id);
   await suppressEmbedsWithRetry(message);
+  void keepEmbedsSuppressed(
+    message,
+    facebookUrls.length > 0
+      ? EMBED_SUPPRESSION_DELAYS
+      : [EMBED_SUPPRESSION_DELAY],
+  );
 
-  setTimeout(async () => {
-    try {
-      const fetchedMessage = await message.channel.messages
-        .fetch(message.id)
-        .catch(() => null);
-      if (fetchedMessage && fetchedMessage.embeds.length > 0) {
-        await suppressEmbedsWithRetry(fetchedMessage);
-      }
-    } catch {
-      // Ignore fetch errors
-    } finally {
-      messagesNeedingEmbedSuppression.delete(message.id);
-    }
-  }, EMBED_SUPPRESSION_DELAY);
+  if (otherUrls.length > 0) {
+    const replyContent = otherUrls
+      .map((url) => `-# [${getLabel(url)}](${url})`)
+      .join("\n");
+    await message.reply({
+      content: replyContent,
+      allowedMentions: { repliedUser: false },
+    });
+  }
+
+  // Facebook necesita esperar a que facebed tenga el video listo, así que va
+  // en su propio flujo y no bloquea al resto de redes.
+  for (const facebookUrl of facebookUrls) {
+    await processFacebookUrl(message, facebookUrl);
+  }
 }
 
 async function handleMessageUpdate(message: Message): Promise<void> {
