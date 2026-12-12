@@ -143,36 +143,46 @@ async function processFacebookUrl(
     .catch(() => null);
   if (!loading) return;
 
-  const video = await getFacebedVideo(facebedUrl);
   let previous: Message | null = loading;
+  let delivered = false;
+  try {
+    const video = await getFacebedVideo(facebedUrl);
+    if (video.ready) {
+      for (let attempt = 0; attempt < FACEBOOK_LINK_ATTEMPTS; attempt++) {
+        const sent = await sendReplacing(
+          previous,
+          message,
+          `-# [${getLabel(facebedUrl)}](${withCacheBust(facebedUrl)})`,
+        );
+        previous = sent;
+        if (sent && (await waitForVideoEmbed(sent))) {
+          delivered = true;
+          return;
+        }
+      }
 
-  if (video.ready) {
-    for (let attempt = 0; attempt < FACEBOOK_LINK_ATTEMPTS; attempt++) {
-      const sent = await sendReplacing(
-        previous,
-        message,
-        `-# [${getLabel(facebedUrl)}](${withCacheBust(facebedUrl)})`,
-      );
-      previous = sent;
-      if (sent && (await waitForVideoEmbed(sent))) return;
+      if (video.videoUrl) {
+        const sent = await sendReplacing(
+          previous,
+          message,
+          `-# [Descargar video](${video.videoUrl})`,
+        );
+        previous = sent;
+        if (sent && (await waitForVideoEmbed(sent, FACEBOOK_FALLBACK_WAIT))) {
+          delivered = true;
+          return;
+        }
+      }
     }
-
-    if (video.videoUrl) {
-      const sent = await sendReplacing(
-        previous,
+  } finally {
+    if (!delivered) {
+      await safeDelete(previous);
+      await sendTemporaryWarning(
         message,
-        `-# [Descargar video](${video.videoUrl})`,
+        "⚠️ No se pudo obtener el video de Facebook.",
       );
-      if (sent && (await waitForVideoEmbed(sent, FACEBOOK_FALLBACK_WAIT))) return;
-      previous = sent;
     }
   }
-
-  await safeDelete(previous);
-  await sendTemporaryWarning(
-    message,
-    "⚠️ No se pudo obtener el video de Facebook.",
-  );
 }
 
 function extractUrlsOutsideCodeBlocks(content: string): string[] {
@@ -428,7 +438,7 @@ async function processMessage(message: Message): Promise<void> {
   // Se suprimen los embeds del mensaje original de inmediato: el unfurl de
   // Facebook puede tardar más que todo el proceso del enlace de facebed.
   messagesNeedingEmbedSuppression.add(message.id);
-  await suppressEmbedsWithRetry(message);
+  await suppressEmbedsWithRetry(message).catch(() => undefined);
   void keepEmbedsSuppressed(
     message,
     facebookUrls.length > 0
