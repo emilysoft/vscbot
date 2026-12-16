@@ -16,7 +16,7 @@ const SOCIAL_MEDIA_PATTERNS = [
     domains: ["instagram.com"],
     replacement: "oginstagram.com",
     regex:
-      /https?:\/\/(?:www\.)?instagram\.com\/(?:[a-zA-Z0-9_.]+\/)?(?:p|reel|reels|tv)\/[a-zA-Z0-9_-]+/gim,
+      /https?:\/\/(?:www\.)?instagram\.com\/(?:[a-zA-Z0-9_.]+\/)?(?:p|reel|reels|tv|share)\/[a-zA-Z0-9_-]+/gim,
   },
   {
     name: "facebook",
