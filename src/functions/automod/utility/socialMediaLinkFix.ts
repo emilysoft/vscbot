@@ -36,6 +36,7 @@ const SOCIAL_MEDIA_PATTERNS = [
 
 const REPLACEMENT_DOMAINS = [
   "fixupx.com",
+  "chudx.com",
   "oginstagram.com",
   "facebed.com",
   "kktiktok.com",
@@ -63,7 +64,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function getLabel(url: string): string {
-  if (url.includes("fixupx.com")) return "See on X";
+  if (url.includes("fixupx.com") || url.includes("chudx.com")) return "See on X";
   if (url.includes("oginstagram.com")) return "See on Instagram";
   if (url.includes(FACEBOOK_HANDLER_DOMAIN)) return "See on Facebook";
   if (url.includes("kktiktok.com")) return "See on TikTok";
@@ -339,7 +340,8 @@ async function fixTwitterUrl(url: string): Promise<string> {
   }
 
   const screenName = tweetInfo?.screenName || info.handle;
-  const baseUrl = `https://fixupx.com/${screenName}/status/${info.id}`;
+  const domain = needsTranslation ? "fixupx.com" : "chudx.com";
+  const baseUrl = `https://${domain}/${screenName}/status/${info.id}`;
   return needsTranslation ? `${baseUrl}/es` : baseUrl;
 }
 
